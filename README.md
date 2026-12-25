@@ -21,7 +21,7 @@ in your browser as WebAssembly, so your code is not uploaded.
 | Where is code processed? | In a Web Worker in your browser tab |
 | What does a scan send? | Nothing. It also works with the network off once the page has loaded |
 | What enforces that? | A Content Security Policy that blocks all requests from the worker |
-| What does AI guidance send? | Rule IDs and counts, such as `{"ruleId":"CS003","count":2}`. The page shows the exact request first. The server passes rule titles and counts to OpenRouter |
+| What does AI guidance send? | Rule IDs and counts, such as `{"ruleId":"CS003","count":2}`. The page shows the exact request first. The server passes rule titles and counts to CrowLLM |
 | Is anything saved? | CodeShield saves nothing. Code stays in the tab's memory until you close or reload it |
 | What does the host see? | Normal web request details, such as your IP address, when the page loads |
 
@@ -55,14 +55,16 @@ the security headers.
 
 ## Optional AI guidance
 
-Set these in the Vercel project settings, never as `VITE_*` variables:
+Set both of these in the Vercel project settings, never as `VITE_*` variables,
+then redeploy:
 
 ```text
-OPENROUTER_API_KEY=sk-or-v1-...
+CROWLLM_API_KEY=...
+CROWLLM_MODEL=first-model-id,backup-model-id
 ```
 
-You can also set `OPENROUTER_MODEL` to choose a model. If it is missing, retired
-or busy, the endpoint falls back to the free models listed in `api/llm.ts`.
+`CROWLLM_MODEL` takes one or more model IDs from
+[CrowLLM](https://crowllm.com/models), tried in order. No model is set in code.
 
 The endpoint's rate limit is kept in memory per server instance, so also set a
 spending limit on the key.

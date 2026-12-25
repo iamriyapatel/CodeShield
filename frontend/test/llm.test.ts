@@ -14,11 +14,12 @@ beforeEach(() => {
   sent = [];
   logged = [];
   upstream = () => Response.json({ choices: [{ message: { content: 'advice' } }], usage: { internal: true } });
-  process.env.OPENROUTER_API_KEY = 'test-key';
+  process.env.CROWLLM_API_KEY = 'test-key';
+  process.env.CROWLLM_MODEL = 'model-a, model-b';
   globalThis.fetch = async (_url, init) => { sent.push(String(init?.body)); return upstream(JSON.parse(String(init?.body)).model); };
   console.error = (...args) => { logged.push(args.join(' ')); };
 });
-afterEach(() => { globalThis.fetch = realFetch; console.error = realError; delete process.env.OPENROUTER_API_KEY; delete process.env.OPENROUTER_MODEL; });
+afterEach(() => { globalThis.fetch = realFetch; console.error = realError; delete process.env.CROWLLM_API_KEY; delete process.env.CROWLLM_MODEL; });
 
 async function call(body: unknown, { method = 'POST', headers = {} as Record<string, string> } = {}) {
   let code = 0;
@@ -40,7 +41,7 @@ test('rule titles match the scanner', () => {
 test('sends only rule titles and counts, and returns only the answer', async () => {
   assert.deepEqual(await call(valid), { code: 200, output: { content: 'advice' } });
   assert.match(sent[0], /Potential command injection: 2/);
-  assert.deepEqual(JSON.parse(sent[0]).reasoning, { enabled: false }, 'quick models skip reasoning');
+  assert.equal(JSON.parse(sent[0]).model, 'model-a');
 });
 
 test('rejects anything that could carry source code', async () => {
@@ -62,9 +63,15 @@ test('rejects other methods and cross-site callers', async () => {
   assert.equal(sent.length, 0);
 });
 
-test('skips the AI call when no key is configured', async () => {
-  delete process.env.OPENROUTER_API_KEY;
-  assert.equal((await call(valid)).code, 200);
+test('skips the AI call when the key or model is not configured', async () => {
+  for (const name of ['CROWLLM_API_KEY', 'CROWLLM_MODEL']) {
+    const saved = process.env[name];
+    delete process.env[name];
+    const { code, output } = await call(valid);
+    assert.equal(code, 200);
+    assert.equal((output as { skipped: boolean }).skipped, true);
+    process.env[name] = saved;
+  }
   assert.equal(sent.length, 0);
 });
 
@@ -82,14 +89,13 @@ test('hides provider errors', async () => {
   assert.equal(sent.length, 1, 'a rejected key is not retried');
 });
 
-test('falls back when the configured model is retired', async () => {
-  process.env.OPENROUTER_MODEL = 'retired/model';
+test('tries the next configured model when one fails', async () => {
   const working = upstream;
-  upstream = (model) => (model === 'retired/model' ? Response.json({ error: {} }, { status: 404 }) : working(model));
+  upstream = (model) => (model === 'model-a' ? Response.json({ error: {} }, { status: 404 }) : working(model));
   assert.deepEqual(await call(valid), { code: 200, output: { content: 'advice' } });
   assert.equal(sent.length, 2);
-  assert.equal('reasoning' in JSON.parse(sent[0]), false);
-  assert.deepEqual(logged, ['AI guidance: retired/model returned 404']);
+  assert.equal(JSON.parse(sent[1]).model, 'model-b');
+  assert.deepEqual(logged, ['AI guidance: model-a returned 404']);
 });
 
 test('moves on from an empty answer, and says when models are busy', async () => {
@@ -100,5 +106,5 @@ test('moves on from an empty answer, and says when models are busy', async () =>
   const { code, output } = await call(valid);
   assert.equal(code, 502);
   assert.match(JSON.stringify(output), /busy/);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 });
