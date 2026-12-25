@@ -40,6 +40,7 @@ test('rule titles match the scanner', () => {
 test('sends only rule titles and counts, and returns only the answer', async () => {
   assert.deepEqual(await call(valid), { code: 200, output: { content: 'advice' } });
   assert.match(sent[0], /Potential command injection: 2/);
+  assert.deepEqual(JSON.parse(sent[0]).reasoning, { enabled: false }, 'quick models skip reasoning');
 });
 
 test('rejects anything that could carry source code', async () => {
@@ -87,6 +88,7 @@ test('falls back when the configured model is retired', async () => {
   upstream = (model) => (model === 'retired/model' ? Response.json({ error: {} }, { status: 404 }) : working(model));
   assert.deepEqual(await call(valid), { code: 200, output: { content: 'advice' } });
   assert.equal(sent.length, 2);
+  assert.equal('reasoning' in JSON.parse(sent[0]), false);
   assert.deepEqual(logged, ['AI guidance: retired/model returned 404']);
 });
 
@@ -98,5 +100,5 @@ test('moves on from an empty answer, and says when models are busy', async () =>
   const { code, output } = await call(valid);
   assert.equal(code, 502);
   assert.match(JSON.stringify(output), /busy/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
 });

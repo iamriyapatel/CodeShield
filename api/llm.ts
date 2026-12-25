@@ -21,17 +21,19 @@ export const RULE_TITLES: Record<string, string> = {
 
 const MAX_COUNT = 500;
 const REQUESTS_PER_MINUTE = 5;
-const ATTEMPT_TIMEOUT_MS = 25_000;
+const ATTEMPT_TIMEOUT_MS = 20_000;
 /** Must stay below maxDuration in vercel.json. */
 const TOTAL_TIMEOUT_MS = 50_000;
 
 /**
- * Tried in order after OPENROUTER_MODEL. Free models get retired and are often
- * busy, so the last entry is OpenRouter's router, which picks an available one.
+ * Tried in order after OPENROUTER_MODEL. The first two are free, aimed at quick
+ * answers, and allow reasoning to be turned off. Free models get retired and are
+ * often busy, so the last entry is OpenRouter's router, which picks an available one.
  */
-const FALLBACK_MODELS = ['google/gemma-4-31b-it:free', 'openrouter/free'];
+const QUICK_MODELS = ['google/gemma-4-26b-a4b-it:free', 'nvidia/nemotron-3.5-lightning:free'];
+const FALLBACK_MODELS = [...QUICK_MODELS, 'openrouter/free'];
 
-const SYSTEM_PROMPT = 'You are a defensive application-security educator. You have not seen the code, only issue types and counts. For each type, explain the usual root cause, the impact, and a safe pattern with a short generic example. Do not claim to know details of this code. Return concise Markdown.';
+const SYSTEM_PROMPT = 'You are a defensive application-security educator. You have not seen the code, only issue types and counts. For each type, give the usual root cause, the impact, and a safe pattern with one short generic example, in under 100 words. Do not claim to know details of this code. Return concise Markdown.';
 
 interface VercelLikeRequest {
   method?: string;
@@ -136,8 +138,8 @@ async function ask(key: string, prompt: string): Promise<{ content: string } | {
         body: JSON.stringify({
           model,
           temperature: 0.2,
-          // Reasoning models spend part of this before they start the answer.
-          max_tokens: 3000,
+          // Other models may be unable to turn reasoning off, and it counts towards max_tokens.
+          ...(QUICK_MODELS.includes(model) ? { max_tokens: 1500, reasoning: { enabled: false } } : { max_tokens: 3000 }),
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
             { role: 'user', content: prompt },
