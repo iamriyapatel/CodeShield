@@ -9,6 +9,7 @@ import "@fontsource/space-grotesk/latin-500.css";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/space-grotesk/latin-700.css";
 import "./styles.css";
+import { Markdown } from "./AiAnswer";
 import { prepareScanner, scan as runScan } from "./scanner/client";
 import type { Finding, AnalysisResult, Language } from "./types";
 
@@ -208,7 +209,7 @@ function AiGuidance({ findings }: { findings: Finding[] }) {
         {busy ? "Waiting for an answer…" : "Send and get guidance"}
       </button>
       {message && <p className="error" role="alert">{message}</p>}
-      {answer && <div className="finding-body ai-output">{answer}</div>}
+      {answer && <div className="ai-output"><Markdown source={answer} /></div>}
     </section>
   );
 }

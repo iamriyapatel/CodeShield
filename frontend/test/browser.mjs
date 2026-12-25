@@ -17,6 +17,7 @@ const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const { headers: rules } = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8'));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const MARKER = 'marker-9f3a71c2';
+const STUB_ANSWER = "### Potential SQL injection\n\n*   **Root Cause:** Joining input into a query.\n*   **Safe Pattern:** Use parameters, e.g. `db.query('SELECT * FROM users WHERE id = ?', [id])`.\n\n```js\nconst rows = await db.query(sql, [id]);\n```\n\n<img src=x onerror=alert(1)>";
 
 const apiBodies = [];
 const requests = [];
@@ -30,7 +31,7 @@ const server = createServer(async (req, res) => {
   }
   if (pathname === '/api/llm') {
     apiBodies.push(body);
-    res.setHeader('content-type', 'application/json').end(JSON.stringify({ content: 'stub advice' }));
+    res.setHeader('content-type', 'application/json').end(JSON.stringify({ content: STUB_ANSWER }));
     return;
   }
   const file = pathname === '/' ? 'index.html' : normalize(pathname).slice(1);
@@ -137,21 +138,23 @@ try {
   assert.deepEqual(pageRequests().slice(pageBefore), []);
   assert.ok(!(await evaluate(`document.querySelector('.findings').innerText`)).includes(MARKER));
   console.log('ok - a scan sends no requests and masks the secret');
-  if (process.env.SCREENSHOT) {
-    const { writeFile } = await import('node:fs/promises');
-    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, page);
-    const { data } = await send('Page.captureScreenshot', { captureBeyondViewport: true }, page);
-    await writeFile(process.env.SCREENSHOT, Buffer.from(data, 'base64'));
-  }
 
   await click('Send and get guidance');
-  await until(`document.querySelector('.ai-output')?.textContent === 'stub advice'`, 'AI guidance appears');
+  await until(`document.querySelector('.ai-output h3')?.textContent === 'Potential SQL injection'`, 'AI guidance appears');
+  assert.deepEqual(await evaluate(`['li strong', 'li code', 'pre', 'img'].map((s) => document.querySelectorAll('.ai-output ' + s).length)`), [2, 1, 1, 0]);
+  assert.ok(!(await evaluate(`document.querySelector('.ai-output').textContent`)).includes('**'));
   assert.deepEqual(JSON.parse(apiBodies[0]), {
     findings: [{ ruleId: 'CS001', count: 1 }, { ruleId: 'CS003', count: 1 }, { ruleId: 'CS005', count: 1 }],
   });
   assert.equal(apiBodies.length, 1);
   assert.ok(!requests.some((r) => r.includes(MARKER)));
   console.log('ok - AI guidance is sent only on request, without code');
+  if (process.env.SCREENSHOT) {
+    const { writeFile } = await import('node:fs/promises');
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, page);
+    const { data } = await send('Page.captureScreenshot', { captureBeyondViewport: true }, page);
+    await writeFile(process.env.SCREENSHOT, Buffer.from(data, 'base64'));
+  }
 
   await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }, page);
   await type('eval(input);');
