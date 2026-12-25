@@ -21,7 +21,17 @@ export const RULE_TITLES: Record<string, string> = {
 
 const MAX_COUNT = 500;
 const REQUESTS_PER_MINUTE = 5;
-const UPSTREAM_TIMEOUT_MS = 25_000;
+const ATTEMPT_TIMEOUT_MS = 25_000;
+/** Must stay below maxDuration in vercel.json. */
+const TOTAL_TIMEOUT_MS = 50_000;
+
+/**
+ * Tried in order after OPENROUTER_MODEL. Free models get retired and are often
+ * busy, so the last entry is OpenRouter's router, which picks an available one.
+ */
+const FALLBACK_MODELS = ['google/gemma-4-31b-it:free', 'openrouter/free'];
+
+const SYSTEM_PROMPT = 'You are a defensive application-security educator. You have not seen the code, only issue types and counts. For each type, explain the usual root cause, the impact, and a safe pattern with a short generic example. Do not claim to know details of this code. Return concise Markdown.';
 
 interface VercelLikeRequest {
   method?: string;
@@ -100,34 +110,51 @@ export default async function handler(request: VercelLikeRequest, response: Verc
     return;
   }
 
-  try {
-    const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': process.env.APP_URL ?? 'https://codeshield.vercel.app',
-        'X-Title': 'CodeShield',
-      },
-      body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL ?? 'thinkingmachines/inkling:free',
-        temperature: 0.2,
-        max_tokens: 1200,
-        messages: [
-          { role: 'system', content: 'You are a defensive application-security educator. You have not seen the code, only issue types and counts. For each type, explain the usual root cause, the impact, and a safe pattern with a short generic example. Do not claim to know details of this code. Return concise Markdown.' },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    });
-    const data = await upstream.json().catch(() => null) as { choices?: { message?: { content?: unknown } }[] } | null;
-    const content = data?.choices?.[0]?.message?.content;
-    if (!upstream.ok || typeof content !== 'string') {
-      response.status(502).json({ error: 'The AI provider could not answer' });
-      return;
+  const result = await ask(key, prompt);
+  if ('content' in result) response.status(200).json(result);
+  else response.status(502).json(result);
+}
+
+async function ask(key: string, prompt: string): Promise<{ content: string } | { error: string }> {
+  const configured = process.env.OPENROUTER_MODEL?.trim();
+  const models = [...new Set([...(configured ? [configured] : []), ...FALLBACK_MODELS])];
+  const total = AbortSignal.timeout(TOTAL_TIMEOUT_MS);
+  let busy = false;
+
+  for (const model of models) {
+    if (total.aborted) break;
+    try {
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        signal: AbortSignal.any([total, AbortSignal.timeout(ATTEMPT_TIMEOUT_MS)]),
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.APP_URL ?? 'https://codeshield.vercel.app',
+          'X-Title': 'CodeShield',
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          // Reasoning models spend part of this before they start the answer.
+          max_tokens: 3000,
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      });
+      const data = await upstream.json().catch(() => null) as { choices?: { message?: { content?: unknown } }[] } | null;
+      const content = data?.choices?.[0]?.message?.content;
+      if (upstream.ok && typeof content === 'string' && content.trim()) return { content };
+
+      // Status only: provider messages can include account details.
+      console.error(`AI guidance: ${model} returned ${upstream.status}${upstream.ok ? ' without an answer' : ''}`);
+      if (upstream.status === 401) return { error: 'The AI key on this server was rejected' };
+      if (upstream.status === 429) busy = true;
+    } catch {
+      console.error(`AI guidance: ${model} timed out or could not be reached`);
     }
-    response.status(200).json({ content });
-  } catch {
-    response.status(502).json({ error: 'The AI provider could not be reached' });
   }
+  return { error: busy ? 'The AI models are busy. Try again in a few minutes.' : 'The AI provider could not answer' };
 }

@@ -59,8 +59,10 @@ Set these in the Vercel project settings, never as `VITE_*` variables:
 
 ```text
 OPENROUTER_API_KEY=sk-or-v1-...
-OPENROUTER_MODEL=thinkingmachines/inkling:free
 ```
+
+You can also set `OPENROUTER_MODEL` to choose a model. If it is missing, retired
+or busy, the endpoint falls back to the free models listed in `api/llm.ts`.
 
 The endpoint's rate limit is kept in memory per server instance, so also set a
 spending limit on the key.
