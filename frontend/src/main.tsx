@@ -200,7 +200,7 @@ function AiGuidance({ findings }: { findings: Finding[] }) {
       <div className="panel-title">OPTIONAL AI GUIDANCE</div>
       <p className="note">
         Get general advice on these issue types from an AI model through
-        OpenRouter. Your code, file names and secrets are not included. This is
+        CrowLLM. Your code, file names and secrets are not included. This is
         everything your browser would send:
       </p>
       <pre>{JSON.stringify(payload, null, 2)}</pre>

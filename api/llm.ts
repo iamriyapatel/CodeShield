@@ -1,5 +1,9 @@
 /**
- * Vercel serverless function: POST /api/llm → optional AI guidance via OpenRouter.
+ * Vercel serverless function: POST /api/llm → optional AI guidance via CrowLLM.
+ *
+ * Environment variables, both required:
+ *   CROWLLM_API_KEY
+ *   CROWLLM_MODEL    one model ID, or several separated by commas, tried in order
  *
  * Request body: { findings: [{ ruleId: "CS003", count: 2 }] }
  *
@@ -25,13 +29,7 @@ const ATTEMPT_TIMEOUT_MS = 20_000;
 /** Must stay below maxDuration in vercel.json. */
 const TOTAL_TIMEOUT_MS = 50_000;
 
-/**
- * Tried in order after OPENROUTER_MODEL. The first two are free, aimed at quick
- * answers, and allow reasoning to be turned off. Free models get retired and are
- * often busy, so the last entry is OpenRouter's router, which picks an available one.
- */
-const QUICK_MODELS = ['google/gemma-4-26b-a4b-it:free', 'nvidia/nemotron-3.5-lightning:free'];
-const FALLBACK_MODELS = [...QUICK_MODELS, 'openrouter/free'];
+const CHAT_URL = 'https://crowllm.com/v1/chat/completions';
 
 const SYSTEM_PROMPT = 'You are a defensive application-security educator. You have not seen the code, only issue types and counts. For each type, give the usual root cause, the impact, and a safe pattern with one short generic example, in under 100 words. Do not claim to know details of this code. Return concise Markdown.';
 
@@ -100,8 +98,10 @@ export default async function handler(request: VercelLikeRequest, response: Verc
     return;
   }
 
-  const key = process.env.OPENROUTER_API_KEY;
-  if (!key) {
+  const key = process.env.CROWLLM_API_KEY?.trim();
+  const models = (process.env.CROWLLM_MODEL ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+  if (!key || models.length === 0) {
+    console.error(`AI guidance: ${key ? 'CROWLLM_MODEL' : 'CROWLLM_API_KEY'} is not set`);
     response.status(200).json({ skipped: true, reason: 'AI guidance is not configured on this server' });
     return;
   }
@@ -112,34 +112,30 @@ export default async function handler(request: VercelLikeRequest, response: Verc
     return;
   }
 
-  const result = await ask(key, prompt);
+  const result = await ask(key, models, prompt);
   if ('content' in result) response.status(200).json(result);
   else response.status(502).json(result);
 }
 
-async function ask(key: string, prompt: string): Promise<{ content: string } | { error: string }> {
-  const configured = process.env.OPENROUTER_MODEL?.trim();
-  const models = [...new Set([...(configured ? [configured] : []), ...FALLBACK_MODELS])];
+async function ask(key: string, models: string[], prompt: string): Promise<{ content: string } | { error: string }> {
   const total = AbortSignal.timeout(TOTAL_TIMEOUT_MS);
   let busy = false;
 
   for (const model of models) {
     if (total.aborted) break;
     try {
-      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const upstream = await fetch(CHAT_URL, {
         method: 'POST',
         signal: AbortSignal.any([total, AbortSignal.timeout(ATTEMPT_TIMEOUT_MS)]),
         headers: {
           Authorization: `Bearer ${key}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': process.env.APP_URL ?? 'https://codeshield.vercel.app',
-          'X-Title': 'CodeShield',
         },
         body: JSON.stringify({
           model,
           temperature: 0.2,
-          // Other models may be unable to turn reasoning off, and it counts towards max_tokens.
-          ...(QUICK_MODELS.includes(model) ? { max_tokens: 1500, reasoning: { enabled: false } } : { max_tokens: 3000 }),
+          // Reasoning models spend part of this before they start the answer.
+          max_tokens: 3000,
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
             { role: 'user', content: prompt },
